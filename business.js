@@ -357,6 +357,7 @@ export async function generateInvoice(orderId) {
         serviceItems.push({
             service: service.name,
             quantity: it.quantity,
+            unit: service.unit,
             price: service.price,
             lineTotal: it.quantity * service.price
         })
