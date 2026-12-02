@@ -1,5 +1,11 @@
 <h1>Search results</h1>
 <p>Name: {{customer.name}}</p>
+<p>Pickup location photo:</p>
+{{#if customer.hasPickupPhoto}}
+<p><img src="/pickup-photo/{{customer.customerId}}" alt="Pickup location of {{customer.name}}" class="pickup-photo"></p>
+{{else}}
+<p>This customer has not uploaded a pickup location photo.</p>
+{{/if}}
 <p>Orders:</p>
 {{#if customer.orders.length}}
 <ul>

@@ -9,6 +9,9 @@ const statusList = ['Received', 'Washing', 'Ready', 'Delivered']
 // How long a session lasts after the user's most recent request (sliding window).
 const SESSION_LENGTH_MS = 10 * 60 * 1000
 
+// Largest pickup location photo a customer may upload (2 MB).
+const MAX_PHOTO_BYTES = 2 * 1024 * 1024
+
 /**
  * Check an email address and password against the customers and then the shop staff users.
  * @param {*} email The email address typed on the login form
@@ -81,6 +84,14 @@ export async function endSession(sessionKey) {
 }
 
 /**
+ * Get the largest pickup location photo size that may be uploaded.
+ * @returns The size limit in bytes
+ */
+export function getMaxPhotoSize() {
+    return MAX_PHOTO_BYTES
+}
+
+/**
  * Get every possible order status in order.
  * @returns A list of status names
  */
@@ -149,6 +160,8 @@ async function addOrderSummaries(customer) {
         })
     }
     customer.orders = summaries
+    customer.customerId = String(customer._id)
+    customer.hasPickupPhoto = Boolean(customer.pickupPhoto)
     return customer
 }
 
@@ -169,9 +182,12 @@ async function computeItemsTotal(items) {
 }
 
 /**
- * Get a single order.
+ * Get a single order along with its customer's name and whether the
+ * customer has a pickup location photo.
  * @param {*} oid The order's _id as a string
- * @returns The order object with its _id converted to a string, or null if it does not exist
+ * @returns The order object with its _id and customerId converted to
+ * strings and customerName and hasPickupPhoto added, or null if it does not
+ * exist
  */
 export async function getOrderDetails(oid) {
     let order = await persistence.getOrderDetails(oid)
@@ -179,6 +195,14 @@ export async function getOrderDetails(oid) {
         return null
     }
     order._id = String(order._id)
+    order.customerName = 'Unknown customer'
+    order.hasPickupPhoto = false
+    let customer = await persistence.getCustomerInformation(order.customerId)
+    if (customer) {
+        order.customerName = customer.name
+        order.hasPickupPhoto = Boolean(customer.pickupPhoto)
+    }
+    order.customerId = String(order.customerId)
     return order
 }
 
@@ -443,4 +467,86 @@ export async function sendInvoiceEmail(orderId) {
     }]
     return await mailer.sendEmail(invoice.customer.email, subject, text,
         html, attachments)
+}
+
+/**
+ * Check that uploaded data really is a JPG image.  Every JPG file starts
+ * with the bytes FF D8 FF.
+ * @param {*} data The bytes of the uploaded file
+ * @returns true if the data starts like a JPG file, false otherwise
+ */
+function isJpegData(data) {
+    if (!data || data.length < 3) {
+        return false
+    }
+    return data[0] === 0xFF && data[1] === 0xD8 && data[2] === 0xFF
+}
+
+/**
+ * Save or replace a customer's pickup location photo.  Only JPG files of
+ * 2 MB or less are accepted.  The server chooses a random file name so
+ * uploads never collide and the customer's file name is never used as a
+ * path.  When a photo is replaced, the old file is deleted.
+ * @param {*} customerId The _id of the logged in customer
+ * @param {*} photo The uploaded file from express-fileupload ({name,
+ * mimetype, size, truncated, data}) or null if no file was chosen
+ * @returns null if the photo was saved, otherwise a message explaining why
+ * it was not accepted
+ */
+export async function savePickupPhoto(customerId, photo) {
+    if (!photo) {
+        return 'Please choose a JPG photo to upload.'
+    }
+    if (photo.truncated || photo.size > MAX_PHOTO_BYTES) {
+        return 'The photo is too large. The maximum size is 2 MB.'
+    }
+    let name = String(photo.name).toLowerCase()
+    let jpgName = name.endsWith('.jpg') || name.endsWith('.jpeg')
+    if (!jpgName || photo.mimetype !== 'image/jpeg' ||
+        !isJpegData(photo.data)) {
+        return 'Only JPG image files are accepted.'
+    }
+    let customer = await persistence.getCustomerInformation(customerId)
+    if (!customer) {
+        return 'Your customer account no longer exists.'
+    }
+    let fileName = `${crypto.randomUUID()}.jpg`
+    await persistence.savePhotoFile(fileName, photo.data)
+    await persistence.updateCustomerPhoto(customerId, fileName)
+    if (customer.pickupPhoto) {
+        await persistence.deletePhotoFile(customer.pickupPhoto)
+    }
+    return null
+}
+
+/**
+ * Decide if a logged in user may see a customer's pickup location photo.
+ * Staff may see every customer's photo, customers may only see their own.
+ * @param {*} user The session data of the logged in user ({userType,
+ * userId}) or null if nobody is logged in
+ * @param {*} customerId The _id of the customer whose photo is requested
+ * @returns true if the user may see the photo, false otherwise
+ */
+export function canViewPickupPhoto(user, customerId) {
+    if (!user) {
+        return false
+    }
+    if (user.userType === 'staff') {
+        return true
+    }
+    return user.userType === 'customer' && user.userId === customerId
+}
+
+/**
+ * Get a customer's pickup location photo.
+ * @param {*} customerId The customer's _id
+ * @returns The bytes of the JPG photo, or null if the customer does not
+ * exist or has no photo
+ */
+export async function getPickupPhoto(customerId) {
+    let customer = await persistence.getCustomerInformation(customerId)
+    if (!customer || !customer.pickupPhoto) {
+        return null
+    }
+    return await persistence.readPhotoFile(customer.pickupPhoto)
 }

@@ -1,4 +1,8 @@
 <h1>Update Order {{order._id}}</h1>
+<p>Customer: {{order.customerName}}</p>
+{{#if order.hasPickupPhoto}}
+<p><img src="/pickup-photo/{{order.customerId}}" alt="Pickup location of {{order.customerName}}" class="pickup-photo"></p>
+{{/if}}
 <p>Current status: {{order.status}}</p>
 <form action="/update-status" method="POST">
     <input type="hidden" name="order" value="{{order._id}}">

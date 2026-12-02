@@ -7,6 +7,11 @@ const DATABASE_NAME = 'infs3201_fall2026'
 // Folder on the server's drive where generated PDF invoices are saved.
 const INVOICE_FOLDER = 'invoices'
 
+// Folder on the server's drive where customers' pickup location photos are
+// saved.  It is not inside the public folder, so the photos can only be
+// reached through the routes that check the user's login.
+const PHOTO_FOLDER = 'photos'
+
 // MongoDB connection string (MONGODB_URI in .env, also in env-sample and .env.example):
 // mongodb+srv://infs3201:gHMiE9FGhBnwhWAv@cluster0.haopa5l.mongodb.net/
 
@@ -251,4 +256,72 @@ export async function saveInvoiceFile(fileName, pdfBytes) {
     let filePath = path.join(INVOICE_FOLDER, path.basename(fileName))
     await fs.writeFile(filePath, pdfBytes)
     return filePath
+}
+
+/**
+ * Remember the file name of a customer's pickup location photo.
+ * @param {*} cid The customer's _id
+ * @param {*} fileName The name of the photo file in the photos folder
+ * @returns true if the customer was updated, false if the customer was not
+ * found
+ */
+export async function updateCustomerPhoto(cid, fileName) {
+    let id = toObjectId(cid)
+    if (!id) {
+        return false
+    }
+    let db = await getDatabase()
+    let result = await db.collection('customers').updateOne(
+        { _id: id },
+        { $set: { pickupPhoto: fileName } }
+    )
+    return result.matchedCount === 1
+}
+
+/**
+ * Save a pickup location photo in the photos folder.  Only the base name of
+ * the file is used so a file can never be written outside the folder.
+ * @param {*} fileName The server generated name of the photo file
+ * @param {*} data The bytes of the photo
+ */
+export async function savePhotoFile(fileName, data) {
+    await fs.mkdir(PHOTO_FOLDER, { recursive: true })
+    let filePath = path.join(PHOTO_FOLDER, path.basename(fileName))
+    await fs.writeFile(filePath, data)
+}
+
+/**
+ * Read a pickup location photo from the photos folder.
+ * @param {*} fileName The name of the photo file
+ * @returns The bytes of the photo as a Buffer, or null if the file does not
+ * exist
+ */
+export async function readPhotoFile(fileName) {
+    let filePath = path.join(PHOTO_FOLDER, path.basename(fileName))
+    try {
+        return await fs.readFile(filePath)
+    }
+    catch (error) {
+        if (error.code === 'ENOENT') {
+            return null
+        }
+        throw error
+    }
+}
+
+/**
+ * Delete a pickup location photo from the photos folder.  Nothing happens if
+ * the file has already been removed.
+ * @param {*} fileName The name of the photo file
+ */
+export async function deletePhotoFile(fileName) {
+    let filePath = path.join(PHOTO_FOLDER, path.basename(fileName))
+    try {
+        await fs.unlink(filePath)
+    }
+    catch (error) {
+        if (error.code !== 'ENOENT') {
+            throw error
+        }
+    }
 }

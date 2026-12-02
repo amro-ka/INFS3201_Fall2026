@@ -1,6 +1,7 @@
 import express from 'express'
 import { engine } from 'express-handlebars'
 import cookieParser from 'cookie-parser'
+import fileUpload from 'express-fileupload'
 import dotenv from 'dotenv'
 import * as business from './business.js'
 
@@ -14,6 +15,9 @@ app.set('views', './views')
 app.use(express.static('public'))
 app.use(express.urlencoded({ extended: false }))
 app.use(cookieParser())
+// Uploaded files are kept in memory (req.files) and cut off at the photo
+// size limit, which marks the file as truncated.
+app.use(fileUpload({ limits: { fileSize: business.getMaxPhotoSize() } }))
 
 /**
  * Session middleware.  Looks up the session key from the "session" cookie and stores the
@@ -114,15 +118,86 @@ app.get('/logout', async (req, res) => {
 })
 
 /**
- * Dashboard for a logged in customer showing only their own orders.
+ * Render the dashboard of the logged in customer with their own orders and
+ * their pickup location photo.
+ * @param {*} req The Express request object
+ * @param {*} res The Express response object
+ * @param {*} error A message to show above the photo upload form, or
+ * undefined when there is nothing to report
  */
-app.get('/customer-dashboard', requireCustomer, async (req, res) => {
+async function showCustomerDashboard(req, res, error) {
     let customer = await business.getCustomerInformation(req.session.userId)
     if (!customer) {
-        res.status(404).render('message', { title: 'Customer Not Found', message: 'Your customer account no longer exists.' })
+        res.status(404).render('message', {
+            title: 'Customer Not Found',
+            message: 'Your customer account no longer exists.'
+        })
         return
     }
-    res.render('customer-dashboard', { orders: customer.orders })
+    res.render('customer-dashboard', {
+        orders: customer.orders,
+        customer: customer,
+        error: error
+    })
+}
+
+/**
+ * Dashboard for a logged in customer showing only their own orders and
+ * their pickup location photo with a form to upload or replace it.
+ */
+app.get('/customer-dashboard', requireCustomer, async (req, res) => {
+    await showCustomerDashboard(req, res)
+})
+
+/**
+ * Upload or replace the logged in customer's pickup location photo, then
+ * go back to the dashboard (Post/Redirect/Get).  If the photo is not
+ * accepted the dashboard is shown again with the reason.
+ */
+app.post('/pickup-photo', requireCustomer, async (req, res) => {
+    let photo = null
+    if (req.files && req.files.photo && !Array.isArray(req.files.photo)) {
+        photo = req.files.photo
+    }
+    let error = await business.savePickupPhoto(req.session.userId, photo)
+    if (error) {
+        res.status(400)
+        await showCustomerDashboard(req, res, error)
+        return
+    }
+    res.redirect('/customer-dashboard')
+})
+
+/**
+ * Send a customer's pickup location photo.  Visitors who are not logged in
+ * are sent to the login page, customers may only see their own photo and
+ * staff may see any customer's photo.  The browser is told not to keep a
+ * copy so the photo is not shown again after logging out.
+ */
+app.get('/pickup-photo/:customerId', async (req, res) => {
+    if (!req.session) {
+        res.redirect('/login')
+        return
+    }
+    let customerId = req.params.customerId
+    if (!business.canViewPickupPhoto(req.session, customerId)) {
+        res.status(403).render('message', {
+            title: 'Access Denied',
+            message: 'You may only view your own pickup location photo.'
+        })
+        return
+    }
+    let photo = await business.getPickupPhoto(customerId)
+    if (!photo) {
+        res.status(404).render('message', {
+            title: 'Photo Not Found',
+            message: 'This customer has no pickup location photo.'
+        })
+        return
+    }
+    res.set('Cache-Control', 'private, no-store')
+    res.type('jpg')
+    res.send(photo)
 })
 
 /**

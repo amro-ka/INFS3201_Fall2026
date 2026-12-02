@@ -19,3 +19,18 @@
 {{else}}
 <p>You have no orders.</p>
 {{/if}}
+
+<h2>Pickup Location Photo</h2>
+{{#if customer.hasPickupPhoto}}
+<p><img src="/pickup-photo/{{customer.customerId}}" alt="Your pickup location" class="pickup-photo"></p>
+{{else}}
+<p>You have not uploaded a pickup location photo yet.</p>
+{{/if}}
+{{#if error}}
+<p class="error">{{error}}</p>
+{{/if}}
+<form action="/pickup-photo" method="POST" enctype="multipart/form-data">
+    <label for="photo">{{#if customer.hasPickupPhoto}}Replace photo{{else}}Upload photo{{/if}} (JPG, maximum 2 MB):</label>
+    <input type="file" id="photo" name="photo" accept=".jpg,.jpeg,image/jpeg">
+    <button>Upload</button>
+</form>
