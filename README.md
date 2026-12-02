@@ -89,3 +89,46 @@ The script dropped the unique indexes on the removed fields. The remaining index
 | Search customers by phone | `/customer`, `/find-results?phone=5512-4837` | staff |
 | Update order status (PRG back to the staff dashboard) | `/update-status?order=<order _id>` | staff | Missing or invalid customer and order IDs
 display a message instead of crashing the application.
+
+# Assignment 5
+
+New packages: `pdf-lib`, `nodemailer` and `express-fileupload`.
+
+## Part A: PDF invoice and email
+- `invoice.js` builds the invoice with pdf-lib from the information returned by
+  `business.generateInvoice()` (order number, customer details, services, quantities, prices,
+  subtotal, minimum charge adjustment, delivery and total, all calculated by the business layer).
+- `business.createInvoice()` saves the PDF in the `invoices` folder (ignored by git).
+- When an order changes from **Washing** to **Ready**, `business.updateOrderStatus()` calls
+  `business.sendInvoiceEmail()`, which emails the invoice as an attachment to the order's customer
+  using `mailer.js` (Nodemailer). The Ethereal link to the message is printed in the console. If the
+  email fails, the status change is kept and the error is logged.
+- SMTP settings are in `.env` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`,
+  `EMAIL_FROM`). Create a free test account at https://ethereal.email and copy its details there.
+- `computeSubTotals()` now only adds a minimum charge adjustment when the subtotal is below the
+  minimum charge (it used to subtract money from larger orders).
+
+## Part B: Pickup location photo
+- Customers upload or replace one JPG photo (maximum 2 MB) from `/customer-dashboard`
+  (POST `/pickup-photo`, express-fileupload). The file name, extension, MIME type and the JPG file
+  signature are all checked.
+- Photos are saved in the `photos` folder with a random server generated name
+  (`<uuid>.jpg`). The customer document stores the file name in `pickupPhoto`. When a photo is
+  replaced, the old file is deleted.
+- The photo is shown (at most 200px wide) on the customer dashboard, on the staff search results
+  (`/find-results?phone=...`) and on the staff Update Status page for the customer's order.
+
+## Part C: Access control
+Photos are only sent by `GET /pickup-photo/:customerId`:
+
+| Who | Result |
+|-----|--------|
+| Not logged in | Redirected to `/login` |
+| Customer, own photo | Photo is shown |
+| Customer, another customer's photo | 403 Access Denied |
+| Staff | Any customer's photo is shown |
+
+The `photos` folder is not inside `public`, so `/photos/<file>.jpg` and `/<file>.jpg` return 404.
+Only logged in customers can upload (`POST /pickup-photo` redirects others to `/login`). Photo
+responses are sent with `Cache-Control: private, no-store` so the browser does not keep a copy after
+logging out.
