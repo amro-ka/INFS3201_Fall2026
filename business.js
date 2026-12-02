@@ -1,6 +1,7 @@
 import crypto from 'crypto'
 import * as persistence from './persistence.js'
 import * as invoicePdf from './invoice.js'
+import * as mailer from './mailer.js'
 
 // The order statuses in the only sequence an order is allowed to move through.
 const statusList = ['Received', 'Washing', 'Ready', 'Delivered']
@@ -223,10 +224,12 @@ export async function getAllOrders() {
 
 
 /**
- * Attempt to update the order status to a new status level following the ordering rules. 
- * The newly updated state will be written to the file if the state change is allowed.
- * 
- * @param {*} order A JavaScript object representing the current state of the entire order
+ * Attempt to update the order status to a new status level following the
+ * ordering rules.  The new status is saved if the change is allowed.  When
+ * an order changes from Washing to Ready, the PDF invoice is generated and
+ * emailed to the customer.  If the email cannot be sent the status change is
+ * still kept and the problem is logged.
+ * @param {*} oid The order's _id as a string
  * @param {*} newStatus The new state that we would like to switch to.
  * @returns true if the operation is successful, false otherwise
  */
@@ -241,8 +244,15 @@ export async function updateOrderStatus(oid, newStatus) {
         return false
     }
     await persistence.updateOrderStatus(oid, newStatus)
-    if (newStatus === 'Ready') {
-        await createInvoice(oid)
+    if (order.status === 'Washing' && newStatus === 'Ready') {
+        try {
+            let previewUrl = await sendInvoiceEmail(oid)
+            console.log(`Invoice email sent for order ${oid}: ${previewUrl}`)
+        }
+        catch (error) {
+            console.error(`The invoice email for order ${oid} could not ` +
+                'be sent:', error)
+        }
     }
     return true
 }
@@ -398,4 +408,39 @@ export async function createInvoice(orderId) {
     let fileName = `invoice-${invoice.order}.pdf`
     await persistence.saveInvoiceFile(fileName, pdfBytes)
     return { fileName: fileName, pdfBytes: pdfBytes, invoice: invoice }
+}
+
+/**
+ * Generate an order's PDF invoice and email it to the customer as an
+ * attachment, telling them their laundry is ready.
+ * @param {*} orderId The order's _id as a string
+ * @returns The Ethereal URL where the sent email can be viewed (null when
+ * the SMTP server is not Ethereal)
+ */
+export async function sendInvoiceEmail(orderId) {
+    let created = await createInvoice(orderId)
+    if (!created) {
+        throw new Error(`Order ${orderId} or its customer does not exist`)
+    }
+    let invoice = created.invoice
+    let subject = `Your laundry order ${invoice.order} is ready`
+    let text = `Dear ${invoice.customer.name},\n\n` +
+        `Your laundry for order ${invoice.order} is ready for collection ` +
+        'or delivery.\n' +
+        `The total amount payable is ${invoice.total} QAR.\n` +
+        'Your invoice is attached to this email.\n\n' +
+        'Thank you,\nLaundry Order Management'
+    let html = `<p>Dear ${invoice.customer.name},</p>` +
+        `<p>Your laundry for order <b>${invoice.order}</b> is ready for ` +
+        'collection or delivery.</p>' +
+        `<p>The total amount payable is <b>${invoice.total} QAR</b>. ` +
+        'Your invoice is attached to this email.</p>' +
+        '<p>Thank you,<br>Laundry Order Management</p>'
+    let attachments = [{
+        filename: created.fileName,
+        content: Buffer.from(created.pdfBytes),
+        contentType: 'application/pdf'
+    }]
+    return await mailer.sendEmail(invoice.customer.email, subject, text,
+        html, attachments)
 }

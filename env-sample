@@ -3,3 +3,11 @@ MINIMUM_ORDER_CHARGE=25
 FREE_DELIVERY_THRESHOLD=50
 DELIVERY_CHARGE=10
 PORT=8000
+
+# SMTP settings for sending invoice emails (Ethereal test account, https://ethereal.email)
+SMTP_HOST=smtp.ethereal.email
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_USER=your-ethereal-username@ethereal.email
+SMTP_PASS=your-ethereal-password
+EMAIL_FROM="Laundry Order Management <your-ethereal-username@ethereal.email>"
