@@ -1,5 +1,6 @@
 import crypto from 'crypto'
 import * as persistence from './persistence.js'
+import * as invoicePdf from './invoice.js'
 
 // The order statuses in the only sequence an order is allowed to move through.
 const statusList = ['Received', 'Washing', 'Ready', 'Delivered']
@@ -95,6 +96,11 @@ export async function getServices() {
     return await persistence.getServices()
 }
 
+/**
+ * Get details about a single service.
+ * @param {*} serviceId The service's _id
+ * @returns The service object or null if the service does not exist
+ */
 export async function getService(serviceId) {
     return await persistence.getService(serviceId)
 }
@@ -184,7 +190,16 @@ export async function getAllOrders() {
     let orders = await persistence.getAllOrders()
     let customerIds = []
     for (let ord of orders) {
-        if (ord.customerId && !customerIds.some(id => String(id) === String(ord.customerId))) {
+        if (!ord.customerId) {
+            continue
+        }
+        let alreadyListed = false
+        for (let id of customerIds) {
+            if (String(id) === String(ord.customerId)) {
+                alreadyListed = true
+            }
+        }
+        if (!alreadyListed) {
             customerIds.push(ord.customerId)
         }
     }
@@ -226,9 +241,17 @@ export async function updateOrderStatus(oid, newStatus) {
         return false
     }
     await persistence.updateOrderStatus(oid, newStatus)
+    if (newStatus === 'Ready') {
+        await createInvoice(oid)
+    }
     return true
 }
 
+/**
+ * Add up an order's services, apply the minimum charge and add delivery.
+ * @param {*} orderItems The list of {serviceId, quantity} items in an order
+ * @returns The total as a Number
+ */
 async function computeOrderTotal(orderItems) {
     let total = 0
     for (let item of orderItems) {
@@ -250,8 +273,10 @@ async function computeOrderTotal(orderItems) {
 }
 
 /**
- * Interact with the customer to create a new order then save it to the storage.
- * @returns 
+ * Create a new order for a customer and save it to the database.
+ * @param {*} customerId The customer's _id
+ * @param {*} orderItems The list of items in the order
+ * @returns The saved order object, or null if the customer does not exist
  */
 export async function createNewOrder(customerId, orderItems) {
     let customer = await getCustomerInformation(customerId)
@@ -273,20 +298,27 @@ export async function createNewOrder(customerId, orderItems) {
     return await persistence.createOrder(order)
 }
 
+/**
+ * Work out the subtotal, minimum charge adjustment, delivery charge and
+ * total for a list of priced items.  The minimum charge, free delivery
+ * threshold and delivery fee come from the .env file.
+ * @param {*} items The list of {quantity, price} items
+ * @returns {subTotal, minOrderAdjustment, deliveryCharge, total}
+ */
 function computeSubTotals(items) {
-    const minimum_charge = Number(process.env.MINIMUM_ORDER_CHARGE) || 0
-    const free_delivery_threshold = Number(process.env.FREE_DELIVERY_THRESHOLD) || 0
-    const delivery_fee = Number(process.env.DELIVERY_CHARGE) || 0
+    let minimumCharge = Number(process.env.MINIMUM_ORDER_CHARGE) || 0
+    let freeDeliveryThreshold = Number(process.env.FREE_DELIVERY_THRESHOLD) || 0
+    let deliveryFee = Number(process.env.DELIVERY_CHARGE) || 0
     let subTotal = 0
     for (let it of items) {
-        subTotal += it.quantity*it.price
+        subTotal += it.quantity * it.price
     }
     let minOrderAdjustment = 0
-    if (minimum_charge) {
-        minOrderAdjustment = minimum_charge - subTotal
+    if (subTotal < minimumCharge) {
+        minOrderAdjustment = minimumCharge - subTotal
     }
-    let deliveryCharge = delivery_fee
-    if (subTotal > free_delivery_threshold) {
+    let deliveryCharge = deliveryFee
+    if (subTotal > freeDeliveryThreshold) {
         deliveryCharge = 0
     }
     let total = subTotal + minOrderAdjustment + deliveryCharge
@@ -299,20 +331,34 @@ function computeSubTotals(items) {
     }
 }
 
+/**
+ * Collect everything needed for an order's invoice: the customer, each
+ * service with its quantity and price, and the totals.
+ * @param {*} orderId The order's _id as a string
+ * @returns The invoice information, or null if the order or its customer
+ * does not exist
+ */
 export async function generateInvoice(orderId) {
     let orderDetails = await persistence.getOrderDetails(orderId)
     if (!orderDetails) {
         return null
     }
-    let customerDetails = await persistence.getCustomerInformation(orderDetails.customerId)
+    let customerDetails = await persistence.getCustomerInformation(
+        orderDetails.customerId)
+    if (!customerDetails) {
+        return null
+    }
     let serviceItems = []
     for (let it of orderDetails.items) {
         let service = await getService(it.serviceId)
+        if (!service) {
+            continue
+        }
         serviceItems.push({
             service: service.name,
             quantity: it.quantity,
             price: service.price,
-            lineTotal: it.quantity*service.price
+            lineTotal: it.quantity * service.price
         })
     }
     let totals = computeSubTotals(serviceItems)
@@ -320,11 +366,35 @@ export async function generateInvoice(orderId) {
         order: String(orderDetails._id),
         date: orderDetails.orderDate,
         status: orderDetails.status,
-        customer: customerDetails.name,
+        customer: {
+            name: customerDetails.name,
+            email: customerDetails.email,
+            phone: customerDetails.phone,
+            address: `Building ${customerDetails.building}, ` +
+                `Street ${customerDetails.street}, ` +
+                `Zone ${customerDetails.zone}, ${customerDetails.area}`
+        },
         serviceItems: serviceItems,
         subTotal: totals.subTotal,
         minimumAdjustment: totals.minOrderAdjustment,
         delivery: totals.deliveryCharge,
         total: totals.total
     }
+}
+
+/**
+ * Generate the PDF invoice for an order and save it in the invoices folder.
+ * @param {*} orderId The order's _id as a string
+ * @returns {fileName, pdfBytes, invoice} for the saved invoice, or null if
+ * the order does not exist
+ */
+export async function createInvoice(orderId) {
+    let invoice = await generateInvoice(orderId)
+    if (!invoice) {
+        return null
+    }
+    let pdfBytes = await invoicePdf.createInvoicePdf(invoice)
+    let fileName = `invoice-${invoice.order}.pdf`
+    await persistence.saveInvoiceFile(fileName, pdfBytes)
+    return { fileName: fileName, pdfBytes: pdfBytes, invoice: invoice }
 }

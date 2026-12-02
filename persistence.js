@@ -1,6 +1,11 @@
 import { MongoClient, ObjectId } from 'mongodb'
+import fs from 'fs/promises'
+import path from 'path'
 
 const DATABASE_NAME = 'infs3201_fall2026'
+
+// Folder on the server's drive where generated PDF invoices are saved.
+const INVOICE_FOLDER = 'invoices'
 
 // MongoDB connection string (MONGODB_URI in .env, also in env-sample and .env.example):
 // mongodb+srv://infs3201:gHMiE9FGhBnwhWAv@cluster0.haopa5l.mongodb.net/
@@ -231,4 +236,19 @@ export async function createOrder(details) {
     let result = await db.collection('orders').insertOne(order)
     order._id = result.insertedId
     return order
+}
+
+/**
+ * Save a generated PDF invoice to the invoices folder on the server's drive.
+ * The folder is created the first time an invoice is saved.
+ * @param {*} fileName The name of the PDF file, for example
+ * "invoice-<order _id>.pdf"
+ * @param {*} pdfBytes The bytes of the PDF file
+ * @returns The path of the saved file
+ */
+export async function saveInvoiceFile(fileName, pdfBytes) {
+    await fs.mkdir(INVOICE_FOLDER, { recursive: true })
+    let filePath = path.join(INVOICE_FOLDER, path.basename(fileName))
+    await fs.writeFile(filePath, pdfBytes)
+    return filePath
 }
